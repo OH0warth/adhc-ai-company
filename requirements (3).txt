@@ -1,0 +1,34 @@
+from __future__ import annotations
+from sqlalchemy.orm import Session
+from ..models import Task, AuditLog
+from ..llm import complete
+
+SYSTEM = "You are a pragmatic software lead. Output short actionable build steps."
+
+def execute_build_task(db: Session, task: Task) -> dict:
+    prompt = f"""Create a build plan for:
+{task.title}
+
+Context:
+{task.description}
+
+Return JSON with keys: repo_structure, milestones (list), risks (list)."""
+    res = complete(prompt, system=SYSTEM)
+
+    import json
+    try:
+        plan = json.loads(res.text.strip().splitlines()[-1])
+        if not isinstance(plan, dict):
+            raise ValueError("Not dict")
+    except Exception:
+        plan = {
+            "repo_structure": ["app/", "api/", "infra/"],
+            "milestones": ["Scaffold repo", "Auth + billing", "MVP core feature", "Deploy"],
+            "risks": ["Scope creep", "Unclear ICP"]
+        }
+
+    task.result = {"plan": plan, "llm_mode": res.raw.get("mode")}
+    task.status = "done"
+    db.add(AuditLog(actor="builder_agent", action="execute_build_task", details={"task_id": task.id}))
+    db.commit()
+    return task.result

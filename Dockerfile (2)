@@ -1,0 +1,81 @@
+from __future__ import annotations
+from sqlalchemy.orm import Session
+from sqlalchemy import select
+from ..models import Opportunity, Project, Task, AuditLog
+from ..llm import complete
+
+SYSTEM = "You are the AI CEO of a digital holding company. You decide which opportunities to adopt and what tasks to create."
+
+def run_cycle(db: Session, mode: str = "weekly", max_new_opportunities: int = 5) -> dict:
+    # 1) Review newest opportunities
+    opps = db.execute(select(Opportunity).where(Opportunity.status == "new").order_by(Opportunity.score.desc())).scalars().all()
+
+    adopted = []
+    created_tasks = 0
+
+    for opp in opps[: max_new_opportunities]:
+        # Simple rule: adopt if score >= 75
+        decision = "adopt" if (opp.score or 0) >= 75 else "reject"
+
+        # Optional LLM refinement: keep deterministic if sim mode
+        prompt = f"""Given this opportunity:
+title: {opp.title}
+problem: {opp.problem}
+audience: {opp.audience}
+monetization: {opp.monetization}
+score: {opp.score}
+
+Decide: adopt or reject. If adopt, propose (1) project name, (2) monthly budget (USD), (3) first 3 tasks.
+Return JSON."""
+        res = complete(prompt, system=SYSTEM)
+
+        import json
+        try:
+            plan = json.loads(res.text.strip().splitlines()[-1])
+            if not isinstance(plan, dict):
+                raise ValueError("Not dict")
+        except Exception:
+            plan = {
+                "decision": decision,
+                "project_name": opp.title,
+                "budget_monthly_usd": 250.0 if decision == "adopt" else 0.0,
+                "tasks": [
+                    {"type": "build", "title": "MVP checklist", "description": "Define MVP scope + tech plan"},
+                    {"type": "marketing", "title": "Launch landing page", "description": "Create landing page + waitlist"},
+                    {"type": "research", "title": "Validate demand", "description": "Find 20 prospects + run interviews"},
+                ]
+            }
+
+        final_decision = plan.get("decision", decision)
+
+        if final_decision == "adopt":
+            opp.status = "adopted"
+            project = Project(
+                opportunity_id=opp.id,
+                name=str(plan.get("project_name", opp.title))[:200],
+                stage="incubating",
+                budget_monthly_usd=float(plan.get("budget_monthly_usd", 250.0)),
+                notes="Auto-adopted by CEO agent."
+            )
+            db.add(project)
+            db.flush()  # get project.id
+            adopted.append(project.name)
+
+            for t in plan.get("tasks", [])[:10]:
+                task = Task(
+                    project_id=project.id,
+                    type=str(t.get("type", "ops"))[:80],
+                    title=str(t.get("title", "Task"))[:200],
+                    description=str(t.get("description", "")),
+                    status="queued",
+                    payload={"from": "ceo_agent", "mode": mode}
+                )
+                db.add(task)
+                created_tasks += 1
+        else:
+            opp.status = "rejected"
+
+        db.add(AuditLog(actor="ceo_agent", action="review_opportunity", details={"opportunity_id": opp.id, "decision": final_decision, "llm_mode": res.raw.get("mode")}))
+
+    db.commit()
+    return {"mode": mode, "adopted_projects": adopted, "tasks_created": created_tasks, "opportunities_reviewed": min(len(opps), max_new_opportunities)}

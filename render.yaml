@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-adhc}
+      POSTGRES_USER: ${POSTGRES_USER:-adhc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-adhc}
+    ports:
+      - "5432:5432"
+    volumes:
+      - adhc_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-adhc} -d ${POSTGRES_DB:-adhc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  orchestrator:
+    build: ./orchestrator
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8000:8000"
+
+  worker:
+    build: ./worker
+    env_file: .env
+    depends_on:
+      orchestrator:
+        condition: service_started
+      redis:
+        condition: service_started
+      db:
+        condition: service_healthy
+
+  dashboard:
+    build: ./dashboard
+    env_file: .env
+    depends_on:
+      orchestrator:
+        condition: service_started
+    ports:
+      - "8501:8501"
+
+volumes:
+  adhc_pgdata:

@@ -1,0 +1,93 @@
+# Render Blueprint for ADHC (Cloud)
+# Usage:
+# 1) Push this repo to GitHub
+# 2) In Render: New > Blueprint > select repo
+# 3) Render provisions Postgres + Redis + services
+#
+# Notes:
+# - The Orchestrator uses DATABASE_URL in SQLAlchemy format:
+#   postgresql+psycopg://user:pass@host:port/db
+# - Render provides DATABASE_URL for Postgres in standard postgres:// format.
+#   We therefore build a derived SQLAlchemy URL in ORCH_DATABASE_URL.
+
+databases:
+  - name: adhc-postgres
+    plan: starter
+    databaseName: adhc
+    user: adhc
+
+services:
+  - type: redis
+    name: adhc-redis
+    plan: starter
+    ipAllowList: []
+
+  - type: web
+    name: adhc-orchestrator
+    env: docker
+    rootDir: orchestrator
+    dockerfilePath: orchestrator/Dockerfile
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: ORCH_HOST
+        value: 0.0.0.0
+      - key: ORCH_PORT
+        value: "8000"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: REDIS_URL
+        fromService:
+          name: adhc-redis
+          type: redis
+          property: connectionString
+      # Render Postgres provides a standard DATABASE_URL like postgres://...
+      # We need SQLAlchemy psycopg URL:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: adhc-postgres
+          property: connectionString
+      # LLM optional
+      - key: LLM_PROVIDER
+        value: simulation
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4.1-mini
+      - key: RQ_QUEUE
+        value: adhc
+
+  - type: worker
+    name: adhc-worker
+    env: docker
+    rootDir: worker
+    dockerfilePath: worker/Dockerfile
+    plan: starter
+    autoDeploy: true
+    envVars:
+      - key: REDIS_URL
+        fromService:
+          name: adhc-redis
+          type: redis
+          property: connectionString
+      - key: DATABASE_URL
+        fromDatabase:
+          name: adhc-postgres
+          property: connectionString
+      - key: RQ_QUEUE
+        value: adhc
+
+  - type: web
+    name: adhc-dashboard
+    env: docker
+    rootDir: dashboard
+    dockerfilePath: dashboard/Dockerfile
+    plan: starter
+    autoDeploy: true
+    envVars:
+      - key: DASHBOARD_PORT
+        value: "10000"
+      # Set this to the orchestrator public URL in Render after first deploy
+      - key: ORCH_PUBLIC_URL
+        value: https://adhc-orchestrator.onrender.com

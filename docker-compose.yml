@@ -1,0 +1,24 @@
+# Database
+POSTGRES_DB=adhc
+POSTGRES_USER=adhc
+POSTGRES_PASSWORD=adhc
+DATABASE_URL=postgresql+psycopg://adhc:adhc@db:5432/adhc
+
+# Redis
+REDIS_URL=redis://redis:6379/0
+
+# Orchestrator
+ORCH_HOST=0.0.0.0
+ORCH_PORT=8000
+LOG_LEVEL=INFO
+
+# LLM (optional)
+LLM_PROVIDER=simulation   # simulation | openai
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4.1-mini
+
+# RQ
+RQ_QUEUE=adhc
+
+# Dashboard
+DASHBOARD_PORT=8501
